@@ -4,18 +4,17 @@ import {
   Text,
   TouchableOpacity,
   FlatList,
-  SafeAreaView,
   RefreshControl,
   Alert,
-  TextInput,
-  Keyboard,
 } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useNavigation } from '@react-navigation/native';
 import type { StackNavigationProp } from '@react-navigation/stack';
 import { chatRoomApi } from '../../entities/chat-room/api/api';
 import type { MatchChatRoom } from '../../entities/chat-room/api/types';
 import type { ChatStackParamList } from '../../navigation/types';
 import { useUserStore } from '../../entities/user/model/userStore';
+import { useTokenStore } from '../../shared/api/token/tokenStore';
 import { useThemeColor } from '../../shared/team/ThemeContext';
 import { BaseballAnimation } from '../../features/match-chat/components/BaseballAnimation';
 import { styles } from './MatchChatRoomListScreen.styles';
@@ -25,34 +24,47 @@ type NavigationProp = StackNavigationProp<ChatStackParamList>;
 export const MatchChatRoomListScreen = () => {
   const navigation = useNavigation<NavigationProp>();
   const getCurrentUser = useUserStore((state) => state.getCurrentUser);
+  const { getAccessToken } = useTokenStore();
   const [rooms, setRooms] = useState<MatchChatRoom[]>([]);
   const [loading, setLoading] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [showAnimation, setShowAnimation] = useState(false);
-  const [searchKeyword, setSearchKeyword] = useState('');
-  const [isSearchMode, setIsSearchMode] = useState(false);
   const themeColor = useThemeColor();
+  const insets = useSafeAreaInsets();
 
-  const getTeamColors = (teamId: string) => {
-    const teamColorMap: { [key: string]: string } = {
-      'LG': '#C30452',
-      '두산': '#131230',
-      'KIA': '#EA0029',
-      '삼성': '#074CA1',
-      '롯데': '#041E42',
-      'SSG': '#CE0E2D',
-      'KT': '#000000',
-      '한화': '#FF6600',
-      'NC': '#315288',
-      '키움': '#570514',
+  const getTeamInfo = (teamId: string | number) => {
+    const teamInfoMap: { [key: string]: { name: string; color: string } } = {
+      // 숫자 ID로 매핑
+      '1': { name: 'KIA', color: '#EA0029' },
+      '2': { name: '삼성', color: '#074CA1' },
+      '3': { name: 'LG', color: '#C30452' },
+      '4': { name: '두산', color: '#131230' },
+      '5': { name: 'KT', color: '#000000' },
+      '6': { name: 'SSG', color: '#CE0E2D' },
+      '7': { name: '롯데', color: '#041E42' },
+      '8': { name: '한화', color: '#FF6600' },
+      '9': { name: 'NC', color: '#315288' },
+      '10': { name: '키움', color: '#570514' },
+      // 문자열 ID도 지원 (기존 호환성)
+      'LG': { name: 'LG', color: '#C30452' },
+      '두산': { name: '두산', color: '#131230' },
+      'KIA': { name: 'KIA', color: '#EA0029' },
+      '삼성': { name: '삼성', color: '#074CA1' },
+      '롯데': { name: '롯데', color: '#041E42' },
+      'SSG': { name: 'SSG', color: '#CE0E2D' },
+      'KT': { name: 'KT', color: '#000000' },
+      '한화': { name: '한화', color: '#FF6600' },
+      'NC': { name: 'NC', color: '#315288' },
+      '키움': { name: '키움', color: '#570514' },
     };
-    return teamColorMap[teamId] || '#007AFF';
+    const key = String(teamId);
+    return teamInfoMap[key] || { name: `팀 ${teamId}`, color: '#007AFF' };
   };
 
-  const loadRooms = async (keyword?: string) => {
+  const loadRooms = async () => {
     try {
       setLoading(true);
-      const response = await chatRoomApi.getMatchChatRooms(keyword);
+      const response = await chatRoomApi.getMatchChatRooms();
       
       if (response.data?.data?.chatRooms) {
         setRooms(response.data.data.chatRooms);
@@ -74,31 +86,10 @@ export const MatchChatRoomListScreen = () => {
 
   const onRefresh = async () => {
     setRefreshing(true);
-    await loadRooms(isSearchMode ? searchKeyword : undefined);
+    await loadRooms();
     setRefreshing(false);
   };
 
-  const handleSearch = async (text: string) => {
-    setSearchKeyword(text);
-    if (text.trim()) {
-      setIsSearchMode(true);
-      await loadRooms(text.trim());
-    } else {
-      setIsSearchMode(false);
-      await loadRooms();
-    }
-  };
-
-  const toggleSearchMode = () => {
-    if (isSearchMode) {
-      setIsSearchMode(false);
-      setSearchKeyword('');
-      loadRooms();
-      Keyboard.dismiss();
-    } else {
-      setIsSearchMode(true);
-    }
-  };
 
   const handleWatchChatJoin = async () => {
     // 애니메이션 시작
@@ -124,8 +115,8 @@ export const MatchChatRoomListScreen = () => {
       console.log('Watch chat API response:', response.data);
       
       if (response.data.status === 'SUCCESS') {
-        // 워치 채팅방으로 이동 (매치 채팅과 동일한 화면 사용)
-        navigation.navigate('MatchChatRoom', {
+        // 워치 채팅방으로 이동 (기존 화면 대체하여 스택 중복 방지)
+        navigation.push('MatchChatRoom', {
           room: {
             matchId: 'watch_chat_' + Date.now(),
             gameId: watchRequest.gameId.toString(),
@@ -159,6 +150,10 @@ export const MatchChatRoomListScreen = () => {
 
   useEffect(() => {
     loadRooms();
+    
+    // 토큰 로그 출력
+    const token = getAccessToken();
+    console.log('📱 매칭채팅 목록 - 현재 액세스 토큰:', token);
   }, []);
 
   const formatDate = (dateString: string) => {
@@ -174,22 +169,25 @@ export const MatchChatRoomListScreen = () => {
     return `${days}일 전`;
   };
 
-  const renderRoomItem = ({ item }: { item: MatchChatRoom }) => (
-    <TouchableOpacity
-      style={styles.roomItem}
-      onPress={() => navigation.navigate('MatchChatRoomDetail', { room: item })}
-    >
-      <View style={styles.roomHeader}>
-        <View style={styles.titleContainer}>
-          <Text style={styles.roomTitle}>{item.matchTitle}</Text>
-          <Text style={styles.roomDescription} numberOfLines={1}>
-            {item.matchDescription}
-          </Text>
+  const renderRoomItem = ({ item }: { item: MatchChatRoom }) => {
+    const teamInfo = getTeamInfo(item.teamId);
+    
+    return (
+      <TouchableOpacity
+        style={styles.roomItem}
+        onPress={() => navigation.navigate('MatchChatRoomDetail', { room: item })}
+      >
+        <View style={styles.roomHeader}>
+          <View style={styles.titleContainer}>
+            <Text style={styles.roomTitle}>{item.matchTitle}</Text>
+            <Text style={styles.roomDescription} numberOfLines={1}>
+              {item.matchDescription}
+            </Text>
+          </View>
+          <View style={[styles.teamBadge, { backgroundColor: teamInfo.color }]}>
+            <Text style={styles.teamText}>{teamInfo.name}</Text>
+          </View>
         </View>
-        <View style={[styles.teamBadge, { backgroundColor: getTeamColors(item.teamId) }]}>
-          <Text style={styles.teamText}>{item.teamId}</Text>
-        </View>
-      </View>
       
       <View style={styles.roomInfo}>
         <View style={styles.infoItem}>
@@ -225,7 +223,8 @@ export const MatchChatRoomListScreen = () => {
         </View>
       </View>
     </TouchableOpacity>
-  );
+    );
+  };
 
   const EmptyComponent = () => (
     <View style={styles.emptyContainer}>
@@ -244,20 +243,12 @@ export const MatchChatRoomListScreen = () => {
   );
 
   return (
-    <SafeAreaView style={styles.container}>
+    <View style={[styles.container, { paddingTop: insets.top }]}>
       <View style={[styles.header, { backgroundColor: themeColor }]}>
         <View style={styles.headerContent}>
           <Text style={styles.headerTitle}>매칭채팅</Text>
         </View>
         <View style={styles.headerButtons}>
-          <TouchableOpacity
-            style={styles.searchButton}
-            onPress={toggleSearchMode}
-          >
-            <Text style={styles.searchButtonText}>
-              {isSearchMode ? '취소' : '검색'}
-            </Text>
-          </TouchableOpacity>
           <TouchableOpacity
             style={styles.watchChatButton}
             onPress={() => handleWatchChatJoin()}
@@ -270,23 +261,15 @@ export const MatchChatRoomListScreen = () => {
           >
             <Text style={styles.headerButtonText}>매치룸 개설</Text>
           </TouchableOpacity>
+          <TouchableOpacity
+            style={styles.searchButton}
+            onPress={() => navigation.navigate('ChatRoomSearch')}
+          >
+            <Text style={styles.searchButtonText}>⌕</Text>
+          </TouchableOpacity>
         </View>
       </View>
 
-      {isSearchMode && (
-        <View style={styles.searchContainer}>
-          <TextInput
-            style={styles.searchInput}
-            placeholder="채팅방 제목, 설명, 팀명으로 검색..."
-            placeholderTextColor="#999"
-            value={searchKeyword}
-            onChangeText={handleSearch}
-            autoFocus={true}
-            returnKeyType="search"
-            onSubmitEditing={() => Keyboard.dismiss()}
-          />
-        </View>
-      )}
 
       <FlatList
         data={rooms}
@@ -307,7 +290,7 @@ export const MatchChatRoomListScreen = () => {
           onNavigate={onNavigateToChat}
         />
       )}
-    </SafeAreaView>
+    </View>
   );
 };
 
