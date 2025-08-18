@@ -1,12 +1,23 @@
 // pages/mypage/UserProfileScreen.tsx
 import React, { useEffect } from 'react';
-import { View, Text, ScrollView, FlatList, RefreshControl, ActivityIndicator, TouchableOpacity, StatusBar } from 'react-native';
+import {
+  View,
+  Text,
+  ScrollView,
+  FlatList,
+  RefreshControl,
+  ActivityIndicator,
+  TouchableOpacity,
+  StatusBar,
+  BackHandler,
+} from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { useNavigation, useRoute, RouteProp } from '@react-navigation/native';
+import { useNavigation, useRoute, RouteProp, useFocusEffect } from '@react-navigation/native';
 import { StackNavigationProp } from '@react-navigation/stack';
 
 import { MyPageStackParamList, RootStackParamList } from '../../../navigation/types';
 import { useThemeColor } from '../../../shared/team/ThemeContext';
+import { useTabBar } from '../../../shared/contexts/TabBarContext';
 
 import { useProfile, useAllUserStats } from '../../../features/user-profile';
 import { useProfileStore } from '../../../features/user-profile/model/profileStore';
@@ -29,8 +40,10 @@ import { useMyPostsInfinite } from '../../../entities/post/queries';
 import { PostItem } from '../../../entities/post/ui/PostItem';
 import { useUserStore } from '../../../entities/user/model/userStore';
 
-type UserProfileScreenNavigationProp = StackNavigationProp<MyPageStackParamList, 'Profile'>;
-type UserProfileScreenRouteProp = RouteProp<MyPageStackParamList, 'Profile'>;
+type UserProfileScreenNavigationProp = StackNavigationProp<MyPageStackParamList, 'Profile' | 'OtherProfile'>;
+type UserProfileScreenRouteProp =
+  | RouteProp<MyPageStackParamList, 'Profile'>
+  | RouteProp<MyPageStackParamList, 'OtherProfile'>;
 
 export default function UserProfileScreen() {
   // nav & ui
@@ -39,28 +52,42 @@ export default function UserProfileScreen() {
   const rootNav = useNavigation<StackNavigationProp<RootStackParamList>>();
   const insets = useSafeAreaInsets();
   const themeColor = useThemeColor();
+  const { setTabBarVisible } = useTabBar();
 
-  // 대상 유저 파라미터
-  const targetUserId = route.params?.userId;
-  const isOwner = !targetUserId;
+  // Profile 화면은 항상 본인 프로필
+  const targetUserId = undefined; // 본인 프로필이므로 항상 undefined
+  const fromChatRoom = undefined; // 본인 프로필은 채팅방에서 오지 않음
+  const isOwner = true; // 항상 본인
+  const apiUserId = undefined; // 본인 프로필 API 호출
+
+  // 탭바 가시성 제어 (본인 프로필은 항상 표시)
+  useFocusEffect(
+    React.useCallback(() => {
+      setTabBarVisible(true);
+
+      return () => {
+        // 본인 프로필에서는 탭바를 숨기지 않음
+      };
+    }, [setTabBarVisible])
+  );
 
   // 스토어 상태(탭/시즌/승률보기)
   const { activeTab, selectedSeason, winRateType, setActiveTab, setSelectedSeason, setWinRateType } = useProfileStore();
-  
-  // userId가 변경될 때 season을 'total'로 리셋
+
+  // 본인 프로필 화면에서는 상태 초기화만 (필요시)
   useEffect(() => {
     if (selectedSeason !== 'total') {
       setSelectedSeason('total');
     }
-  }, [targetUserId, setSelectedSeason]);
+  }, [selectedSeason, setSelectedSeason]);
 
-  // 프로필/통계 쿼리
+  // 프로필/통계 쿼리 - apiUserId 사용 (Profile=undefined, OtherProfile=targetUserId)
   const {
     data: profile,
     isLoading: profileLoading,
     error: profileError,
     refetch: refetchProfile,
-  } = useProfile(targetUserId);
+  } = useProfile(apiUserId);
 
   const {
     basicStats,
@@ -72,38 +99,39 @@ export default function UserProfileScreen() {
     badges,
     isLoading: statsLoading,
     refetchAll: refetchAllStats,
-  } = useAllUserStats(targetUserId, selectedSeason);
+  } = useAllUserStats(apiUserId, selectedSeason);
 
-  // 내 게시글 (오너일 때만)
+  const canViewContent = (type: 'posts' | 'stats' | 'attendanceRecords'): boolean => {
+    if (isOwner || !profile) return true;
+    switch (type) {
+      case 'posts':
+        return profile.postsPublic !== false; // null 또는 true일 때 허용
+      case 'stats':
+        return profile.statsPublic !== false; // null 또는 true일 때 허용
+      case 'attendanceRecords':
+        return profile.attendanceRecordsPublic !== false; // null 또는 true일 때 허용
+      default:
+        return true;
+    }
+  };
+
+  // 게시글 (본인 또는 공개된 타인 게시글)
   const meId = useUserStore((s) => s.currentUser?.userId);
-  const myUserIdForPosts = isOwner ? profile?.userId ?? meId : undefined;
-  const myPostsQ = useMyPostsInfinite(myUserIdForPosts);
+  const userIdForPosts = isOwner ? profile?.userId ?? meId : canViewContent('posts') ? apiUserId : undefined;
+  const myPostsQ = useMyPostsInfinite(userIdForPosts);
   const myPosts = (myPostsQ.data?.pages ?? []).flatMap((p) => p?.posts ?? []);
 
   const goPostDetail = (postId: number) => {
-    // 루트 네비를 통해 HomeStack의 PostDetail로 이동
-    rootNav.navigate('MainTabs', {
-      screen: 'HomeStack',
-      params: { screen: 'PostDetail', params: { postId } },
-    });
+    // MyPageStack 내에서 PostDetail로 이동
+    navigation.navigate('PostDetail', { postId, fromProfile: true });
   };
 
   const handleRefreshAll = async () => {
     await Promise.all([refetchProfile(), refetchAllStats()]);
   };
 
-  const canViewContent = (type: 'posts' | 'stats' | 'attendanceRecords'): boolean => {
-    if (isOwner || !profile) return true;
-    switch (type) {
-      case 'posts':
-        return profile.postsPublic;
-      case 'stats':
-        return profile.statsPublic;
-      case 'attendanceRecords':
-        return profile.attendanceRecordsPublic;
-      default:
-        return true;
-    }
+  const handleBackPress = () => {
+    navigation.goBack();
   };
 
   const renderWinRateBody = () => {
@@ -200,11 +228,11 @@ export default function UserProfileScreen() {
   const renderTabContent = () => {
     switch (activeTab) {
       case 'posts': {
-        // 내 게시글만 허용
-        if (!isOwner) {
+        // postsPublic 설정에 따른 작성글 조회 제한
+        if (!canViewContent('posts')) {
           return (
             <View style={styles.restrictedContent}>
-              <Text style={styles.restrictedText}>내 게시글만 볼 수 있어요</Text>
+              <Text style={styles.restrictedText}>작성글 조회가 허용되지 않습니다</Text>
             </View>
           );
         }
@@ -280,7 +308,7 @@ export default function UserProfileScreen() {
               onTabChange={setActiveTab}
               selectedSeason={selectedSeason}
               onSeasonChange={setSelectedSeason}
-              userId={targetUserId}
+              userId={apiUserId}
             />
             <ScrollView style={[styles.tabContent, styles.statsTabContent]} showsVerticalScrollIndicator={false}>
               {badges.data && <UserBadgesCard badgeCategories={badges.data.badgeCategories} />}
@@ -305,7 +333,7 @@ export default function UserProfileScreen() {
               onTabChange={setActiveTab}
               selectedSeason={selectedSeason}
               onSeasonChange={setSelectedSeason}
-              userId={targetUserId}
+              userId={apiUserId}
             />
             <View style={styles.winRateFiltersContainer}>
               <WinRateTypeSelector selectedType={winRateType} onTypeChange={setWinRateType} />
@@ -350,14 +378,14 @@ export default function UserProfileScreen() {
 
   return (
     <View style={{ flex: 1, backgroundColor: '#fff' }}>
-      <StatusBar backgroundColor={themeColor} barStyle="light-content" />
+      <StatusBar backgroundColor={themeColor} barStyle='light-content' />
       {/* 헤더 영역만 테마색 배경 */}
       <View style={{ backgroundColor: themeColor, paddingTop: insets.top }}>
         <UserProfileHeader
           profile={profile}
           basicStats={basicStats.data}
           isOwner={isOwner}
-          onBackPress={() => navigation.goBack()}
+          onBackPress={handleBackPress}
           onSettingsPress={() => navigation.navigate('Settings')}
         />
       </View>
@@ -367,18 +395,17 @@ export default function UserProfileScreen() {
       {/* 직관기록 탭: 시즌 선택기 */}
       {activeTab === 'history' && canViewContent('attendanceRecords') && (
         <View style={styles.dropdownContainer}>
-          <SeasonSelector selectedSeason={selectedSeason} onSeasonChange={setSelectedSeason} userId={targetUserId} />
+          <SeasonSelector selectedSeason={selectedSeason} onSeasonChange={setSelectedSeason} userId={apiUserId} />
         </View>
       )}
 
       {/* history 탭은 리스트 컴포넌트 직접, posts 탭은 FlatList 직접, 그 외는 ScrollView */}
       {activeTab === 'history' && canViewContent('attendanceRecords') ? (
         <AttendanceHistory
-          userId={targetUserId}
+          userId={apiUserId}
           season={selectedSeason}
           onRecordPress={(r) => {
             // 필요 시 상세 이동
-            console.log('직관 기록 클릭:', r);
           }}
         />
       ) : activeTab === 'posts' ? (
