@@ -1,0 +1,46 @@
+name: Mirror GitLab to GitHub
+
+on:
+  schedule:
+    # 매 5분마다 실행 (필요에 따라 조정)
+    - cron: '*/5 * * * *'
+  workflow_dispatch:
+    # 수동 실행 가능
+
+jobs:
+  mirror:
+    runs-on: ubuntu-latest
+    
+    steps:
+    - name: Mirror GitLab repository
+      uses: actions/checkout@v4
+      with:
+        # GitHub 토큰으로 체크아웃
+        token: ${{ secrets.GITHUB_TOKEN }}
+        fetch-depth: 0
+    
+    - name: Add GitLab remote
+      run: |
+        git remote add gitlab ${{ secrets.GITLAB_REPO_URL }}
+        git config user.name "GitHub Actions"
+        git config user.email "actions@github.com"
+    
+    - name: Fetch from GitLab
+      run: |
+        git fetch gitlab --all
+    
+    - name: Mirror all branches
+      run: |
+        # 모든 GitLab 브랜치를 GitHub로 push
+        for branch in $(git branch -r | grep 'gitlab/' | sed 's/gitlab\///'); do
+          if [ "$branch" != "HEAD" ]; then
+            echo "Mirroring branch: $branch"
+            git checkout -B $branch gitlab/$branch
+            git push origin $branch --force
+          fi
+        done
+    
+    - name: Mirror tags
+      run: |
+        # 모든 태그를 GitHub로 push
+        git push origin --tags --force

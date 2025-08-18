@@ -13,7 +13,7 @@ public class KSTTimeUtil {
     
     private static final ZoneId KST_ZONE_ID = ZoneId.of("Asia/Seoul");
     
-    /**
+    /**claud
      * 현재 한국 표준시(KST) 기준 LocalDateTime 반환
      */
     public static LocalDateTime now() {
